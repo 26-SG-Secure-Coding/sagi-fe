@@ -1,0 +1,549 @@
+import { useState } from 'react';
+import type { CSSProperties } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Building2,
+  CheckCircle2,
+  ExternalLink,
+  IdCard,
+  Home,
+  Loader2,
+  ScanSearch,
+  ShieldAlert,
+} from 'lucide-react';
+
+type PropertyType = 'hdb' | 'private';
+type Severity = 'high' | 'medium' | 'low';
+type AppSection = 'home' | 'contract';
+type ViewState = 'input' | 'loading' | 'result';
+
+type Finding = {
+  id: string;
+  severity: Severity;
+  title: string;
+  suspiciousText: string;
+  evidence: string;
+  suggestion: string;
+  templateReference?: string;
+};
+
+type AnalysisResult = {
+  score: number;
+  summary: string;
+  findings: Finding[];
+  source: 'backend' | 'demo';
+};
+
+type RiskRule = {
+  id: string;
+  severity: Severity;
+  title: string;
+  pattern: RegExp;
+  evidence: string;
+  suggestion: string;
+  templateReference: string;
+};
+
+const API_PATH = '/api/analyze-contract';
+
+const sampleContract = `Tenant shall pay the viewing fee before any house viewing.
+Security deposit is non-refundable under all circumstances.
+Tenant must transfer deposit to the agent's personal bank account today.
+Landlord contact details may be provided after signing.
+All repairs and maintenance costs shall be borne by the tenant.`;
+
+const rules: RiskRule[] = [
+  {
+    id: 'viewing-fee',
+    severity: 'high',
+    title: 'Payment before property viewing',
+    pattern: /viewing fee|pay .*view|fee .*view/i,
+    evidence: 'The contract requests payment before the tenant can inspect the property.',
+    suggestion: 'Do not pay viewing or reservation fees before verifying the unit and agent.',
+    templateReference: 'CEA rental scam guidance',
+  },
+  {
+    id: 'agent-money',
+    severity: 'high',
+    title: 'Deposit sent to agent or personal account',
+    pattern: /agent.*personal|personal bank|cash|third party|transfer .*agent/i,
+    evidence: 'Deposit money appears to be routed to an intermediary or personal account.',
+    suggestion: 'Confirm the legal payment recipient and avoid personal account transfers.',
+    templateReference: 'Payment and deposit details',
+  },
+  {
+    id: 'non-refundable',
+    severity: 'medium',
+    title: 'Deposit is broadly non-refundable',
+    pattern: /non[- ]refundable|no refund|forfeit/i,
+    evidence: 'The clause removes refund rights without clear conditions.',
+    suggestion: 'Ask for exact refund conditions before signing.',
+    templateReference: 'Security deposit clause',
+  },
+  {
+    id: 'missing-contact',
+    severity: 'medium',
+    title: 'Landlord identity is hidden or delayed',
+    pattern: /landlord contact.*after|provided after signing|not disclose/i,
+    evidence: 'The landlord contact details may not be available before signing.',
+    suggestion: 'Request landlord details and verify the party before signing.',
+    templateReference: 'Particulars of landlord and tenant',
+  },
+  {
+    id: 'all-repairs',
+    severity: 'low',
+    title: 'Repair responsibility is too broad',
+    pattern: /all repairs|all maintenance|borne by the tenant/i,
+    evidence: 'The tenant may be responsible for all repairs without limits.',
+    suggestion: 'Ask for a repair cap and clear landlord/tenant responsibility split.',
+    templateReference: 'Minor repair and maintenance terms',
+  },
+];
+
+function createDemoAnalysis(propertyType: PropertyType, contractText: string): AnalysisResult {
+  const findings = rules
+    .filter((rule) => rule.pattern.test(contractText))
+    .map((rule) => ({
+      id: rule.id,
+      severity: rule.severity,
+      title: rule.title,
+      suspiciousText: findMatchingLine(contractText, rule.pattern),
+      evidence: rule.evidence,
+      suggestion: rule.suggestion,
+      templateReference: rule.templateReference,
+    }));
+
+  const penalty = findings.reduce((sum, item) => {
+    if (item.severity === 'high') return sum + 28;
+    if (item.severity === 'medium') return sum + 16;
+    return sum + 8;
+  }, 0);
+
+  const score = Math.max(18, 92 - penalty);
+  const label = propertyType === 'hdb' ? 'HDB flat' : 'private residential property';
+
+  return {
+    score,
+    findings,
+    source: 'demo',
+    summary:
+      findings.length > 0
+        ? `${findings.length} suspicious clause(s) found in this ${label} agreement.`
+        : `No obvious risky clauses found in this ${label} agreement.`,
+  };
+}
+
+function normalizeAnalysis(data: unknown): AnalysisResult {
+  const maybeResult = data as Partial<AnalysisResult>;
+
+  return {
+    score: Number(maybeResult.score ?? 50),
+    summary: String(maybeResult.summary ?? 'AI analysis completed.'),
+    source: 'backend',
+    findings: Array.isArray(maybeResult.findings)
+      ? maybeResult.findings.map((item, index) => {
+          const finding = item as Partial<Finding> & {
+            clause?: unknown;
+            suspiciousSentence?: unknown;
+          };
+
+          return {
+            id: String(finding.id ?? `finding-${index}`),
+            severity: isSeverity(finding.severity) ? finding.severity : 'medium',
+            title: String(finding.title ?? 'Potential risk found'),
+            suspiciousText: String(
+              finding.suspiciousText ??
+                finding.suspiciousSentence ??
+                finding.clause ??
+                'No exact sentence returned.',
+            ),
+            evidence: String(finding.evidence ?? 'The AI flagged this sentence as risky.'),
+            suggestion: String(finding.suggestion ?? 'Review this clause before signing.'),
+            templateReference: finding.templateReference
+              ? String(finding.templateReference)
+              : undefined,
+          };
+        })
+      : [],
+  };
+}
+
+function findMatchingLine(contractText: string, pattern: RegExp) {
+  return (
+    contractText
+      .split(/\r?\n/)
+      .find((line) => pattern.test(line))?.trim() || 'Matched sentence was not isolated.'
+  );
+}
+
+function isSeverity(value: unknown): value is Severity {
+  return value === 'high' || value === 'medium' || value === 'low';
+}
+
+function wait(milliseconds: number) {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, milliseconds);
+  });
+}
+
+function App() {
+  const [section, setSection] = useState<AppSection>('home');
+  const [propertyType, setPropertyType] = useState<PropertyType>('hdb');
+  const [contractText, setContractText] = useState(sampleContract);
+  const [viewState, setViewState] = useState<ViewState>('input');
+  const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const [statusMessage, setStatusMessage] = useState('');
+
+  const severityCounts = (analysis?.findings ?? []).reduce(
+    (acc, item) => ({ ...acc, [item.severity]: acc[item.severity] + 1 }),
+    { high: 0, medium: 0, low: 0 },
+  );
+
+  async function analyzeContract() {
+    if (!contractText.trim()) {
+      setStatusMessage('Paste contract text before scanning.');
+      return;
+    }
+
+    setSection('contract');
+    setViewState('loading');
+    setStatusMessage('');
+
+    try {
+      const [response] = await Promise.all([
+        fetch(API_PATH, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            propertyType,
+            contractText,
+          }),
+        }),
+        wait(900),
+      ]);
+
+      if (!response.ok) {
+        throw new Error(`API returned ${response.status}`);
+      }
+
+      const data = await response.json();
+      setAnalysis(normalizeAnalysis(data));
+    } catch {
+      await wait(500);
+      setAnalysis(createDemoAnalysis(propertyType, contractText));
+      setStatusMessage('Backend unavailable. Demo analysis is displayed.');
+    } finally {
+      setViewState('result');
+    }
+  }
+
+  function openContractScan() {
+    setSection('contract');
+    setViewState('input');
+    setStatusMessage('');
+  }
+
+  return (
+    <main className="app-shell">
+      <aside className="side-panel" aria-label="Project overview">
+        <button
+          className="brand-lockup"
+          onClick={() => setSection('home')}
+          type="button"
+        >
+          <ShieldAlert size={30} aria-hidden="true" />
+          <div>
+            <p>RentGuard SG</p>
+            <span>Student rental risk checker</span>
+          </div>
+        </button>
+
+        <nav className="feature-nav" aria-label="Product features">
+          <button
+            className={`feature-item ${section === 'contract' ? 'active' : ''}`}
+            onClick={openContractScan}
+            type="button"
+          >
+            <ScanSearch size={18} aria-hidden="true" />
+            Contract scan
+          </button>
+          <button className="feature-item" type="button" disabled>
+            <IdCard size={18} aria-hidden="true" />
+            Agent lookup
+            <span>soon</span>
+          </button>
+          <button className="feature-item" type="button" disabled>
+            <AlertTriangle size={18} aria-hidden="true" />
+            Scam checklist
+            <span>soon</span>
+          </button>
+        </nav>
+
+        <a
+          className="source-link"
+          href="https://www.cea.gov.sg/real-estate-professionals/agreements-and-checklists/"
+          target="_blank"
+          rel="noreferrer"
+        >
+          CEA references
+          <ExternalLink size={16} aria-hidden="true" />
+        </a>
+      </aside>
+
+      <section className="workspace" aria-label="Contract scanner">
+        {section === 'home' ? <HomeView onStart={openContractScan} /> : null}
+
+        {section === 'contract' && viewState === 'input' ? (
+          <InputView
+            contractText={contractText}
+            propertyType={propertyType}
+            statusMessage={statusMessage}
+            onAnalyze={analyzeContract}
+            onContractTextChange={setContractText}
+            onPropertyTypeChange={setPropertyType}
+          />
+        ) : null}
+
+        {section === 'contract' && viewState === 'loading' ? (
+          <LoadingView propertyType={propertyType} />
+        ) : null}
+
+        {section === 'contract' && viewState === 'result' && analysis ? (
+          <ResultView
+            analysis={analysis}
+            propertyType={propertyType}
+            severityCounts={severityCounts}
+            statusMessage={statusMessage}
+            onBack={() => setViewState('input')}
+            onAnalyzeAgain={analyzeContract}
+          />
+        ) : null}
+      </section>
+    </main>
+  );
+}
+
+function HomeView({ onStart }: { onStart: () => void }) {
+  return (
+    <section className="home-screen">
+      <div className="home-hero">
+        <div>
+          <p className="eyebrow">RentGuard SG</p>
+          <h1>Safer rentals for students in Singapore</h1>
+          <p className="lead">
+            RentGuard SG helps international students review tenancy agreements before
+            signing by comparing suspicious clauses with CEA-style rental safeguards.
+          </p>
+          <button className="primary-button home-cta" onClick={onStart} type="button">
+            <ScanSearch size={18} aria-hidden="true" />
+            Start contract scan
+          </button>
+        </div>
+      </div>
+
+      <div className="home-grid" aria-label="Service summary">
+        <article>
+          <CheckCircle2 size={22} aria-hidden="true" />
+          <h2>HDB and Private modes</h2>
+          <p>Choose the rental type first so the backend can compare against the right template.</p>
+        </article>
+        <article>
+          <AlertTriangle size={22} aria-hidden="true" />
+          <h2>Suspicious sentence detection</h2>
+          <p>Results focus on the exact contract sentence, why it is risky, and what to ask.</p>
+        </article>
+        <article>
+          <IdCard size={22} aria-hidden="true" />
+          <h2>Agent lookup next</h2>
+          <p>The next feature can verify property agents before money is transferred.</p>
+        </article>
+      </div>
+    </section>
+  );
+}
+
+function InputView({
+  contractText,
+  propertyType,
+  statusMessage,
+  onAnalyze,
+  onContractTextChange,
+  onPropertyTypeChange,
+}: {
+  contractText: string;
+  propertyType: PropertyType;
+  statusMessage: string;
+  onAnalyze: () => void;
+  onContractTextChange: (value: string) => void;
+  onPropertyTypeChange: (value: PropertyType) => void;
+}) {
+  return (
+    <section className="screen-card input-screen">
+      <header className="screen-header">
+        <div>
+          <p className="eyebrow">Singapore rental MVP</p>
+          <h1>Paste a rental contract</h1>
+          <p className="lead">
+            Choose HDB or Private, paste the contract text, then request AI analysis.
+          </p>
+        </div>
+      </header>
+
+      <div className="segmented-control" role="group" aria-label="Property type">
+        <button
+          className={propertyType === 'hdb' ? 'selected' : ''}
+          onClick={() => onPropertyTypeChange('hdb')}
+          type="button"
+        >
+          <Home size={18} aria-hidden="true" />
+          HDB
+        </button>
+        <button
+          className={propertyType === 'private' ? 'selected' : ''}
+          onClick={() => onPropertyTypeChange('private')}
+          type="button"
+        >
+          <Building2 size={18} aria-hidden="true" />
+          Private
+        </button>
+      </div>
+
+      <textarea
+        value={contractText}
+        onChange={(event) => onContractTextChange(event.target.value)}
+        aria-label="Contract text"
+        placeholder="Paste tenancy agreement text here..."
+        spellCheck={false}
+      />
+
+      {statusMessage ? <p className="form-error">{statusMessage}</p> : null}
+
+      <button className="primary-button wide" onClick={onAnalyze} type="button">
+        <ScanSearch size={18} aria-hidden="true" />
+        Analyze contract
+      </button>
+    </section>
+  );
+}
+
+function LoadingView({ propertyType }: { propertyType: PropertyType }) {
+  return (
+    <section className="screen-card loading-screen" aria-live="polite">
+      <Loader2 className="large-spinner" size={54} aria-hidden="true" />
+      <div>
+        <p className="eyebrow">
+          {propertyType === 'hdb' ? 'HDB agreement' : 'Private agreement'}
+        </p>
+        <h1>Analyzing contract...</h1>
+        <p className="lead">
+          Sending the pasted text to the AI backend and checking suspicious clauses.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+function ResultView({
+  analysis,
+  propertyType,
+  severityCounts,
+  statusMessage,
+  onBack,
+  onAnalyzeAgain,
+}: {
+  analysis: AnalysisResult;
+  propertyType: PropertyType;
+  severityCounts: Record<Severity, number>;
+  statusMessage: string;
+  onBack: () => void;
+  onAnalyzeAgain: () => void;
+}) {
+  return (
+    <section className="result-screen">
+      <header className="result-hero">
+        <button className="secondary-button" onClick={onBack} type="button">
+          <ArrowLeft size={18} aria-hidden="true" />
+          Edit text
+        </button>
+
+        <div className="score-row">
+          <div
+            className="score-ring"
+            style={{ '--score': analysis.score } as CSSProperties}
+          >
+            <span>{analysis.score}</span>
+          </div>
+          <div>
+            <p className="eyebrow">
+              {propertyType === 'hdb' ? 'HDB template scan' : 'Private template scan'}
+            </p>
+            <h1>Analysis result</h1>
+            <p className="lead">{analysis.summary}</p>
+          </div>
+        </div>
+
+        <button className="primary-button" onClick={onAnalyzeAgain} type="button">
+          <ScanSearch size={18} aria-hidden="true" />
+          Re-scan
+        </button>
+      </header>
+
+      {statusMessage ? (
+        <div className="status-message" data-source={analysis.source}>
+          {statusMessage}
+        </div>
+      ) : null}
+
+      <div className="metric-row" aria-label="Risk counts">
+        <div>
+          <strong>{severityCounts.high}</strong>
+          <span>High</span>
+        </div>
+        <div>
+          <strong>{severityCounts.medium}</strong>
+          <span>Medium</span>
+        </div>
+        <div>
+          <strong>{severityCounts.low}</strong>
+          <span>Low</span>
+        </div>
+      </div>
+
+      <div className="findings-list" aria-label="Findings">
+        {analysis.findings.length > 0 ? (
+          analysis.findings.map((finding) => (
+            <article className={`finding ${finding.severity}`} key={finding.id}>
+              <div className="finding-title">
+                <span>{finding.severity}</span>
+                <h2>{finding.title}</h2>
+              </div>
+              <section>
+                <h3>Suspicious sentence</h3>
+                <p className="quote">{finding.suspiciousText}</p>
+              </section>
+              <section>
+                <h3>Reason</h3>
+                <p>{finding.evidence}</p>
+              </section>
+              <section>
+                <h3>What to ask</h3>
+                <p>{finding.suggestion}</p>
+              </section>
+              {finding.templateReference ? <em>{finding.templateReference}</em> : null}
+            </article>
+          ))
+        ) : (
+          <article className="empty-state">
+            <CheckCircle2 size={22} aria-hidden="true" />
+            <p>No risky clauses returned by the analyzer.</p>
+          </article>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export default App;
