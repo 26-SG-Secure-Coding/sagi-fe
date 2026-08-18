@@ -32,10 +32,12 @@ type Finding = {
 };
 
 type AnalysisResult = {
-  score: number;
+  // null when the backend answered but the AI analysis did not run. A rental-scam
+  // checker must not show a number it did not actually arrive at.
+  score: number | null;
   summary: string;
   findings: Finding[];
-  source: 'backend' | 'demo';
+  source: 'backend' | 'demo' | 'unavailable';
 };
 
 type RiskRule = {
@@ -139,12 +141,15 @@ function createDemoAnalysis(propertyType: PropertyType, contractText: string): A
 }
 
 function normalizeAnalysis(data: unknown): AnalysisResult {
-  const maybeResult = data as Partial<AnalysisResult>;
+  const maybeResult = data as Partial<AnalysisResult> & { analysisFailed?: boolean };
+  // A missing score used to become 50, which reads as a verdict the backend never
+  // reached. It stays null instead, and the result is labelled as having none.
+  const failed = maybeResult.analysisFailed === true || maybeResult.score == null;
 
   return {
-    score: Number(maybeResult.score ?? 50),
+    score: failed ? null : Number(maybeResult.score),
     summary: String(maybeResult.summary ?? 'AI analysis completed.'),
-    source: 'backend',
+    source: failed ? 'unavailable' : 'backend',
     findings: Array.isArray(maybeResult.findings)
       ? maybeResult.findings.map((item, index) => {
           const finding = item as Partial<Finding> & {
@@ -243,7 +248,13 @@ function App() {
       }
 
       const data = await response.json();
-      setAnalysis(normalizeAnalysis(data));
+      const normalized = normalizeAnalysis(data);
+      setAnalysis(normalized);
+      if (normalized.source === 'unavailable') {
+        // The server is reachable — only the AI call failed, so "backend
+        // unavailable" would be the wrong thing to tell the user.
+        setStatusMessage('AI analysis did not run, so this contract has not been reviewed. Try again shortly.');
+      }
     } catch (err) {
       await wait(500);
       if (err instanceof AuthError) {
@@ -535,9 +546,10 @@ function ResultView({
         <div className="score-row">
           <div
             className="score-ring"
-            style={{ '--score': analysis.score } as CSSProperties}
+            data-state={analysis.score === null ? 'unavailable' : 'scored'}
+            style={{ '--score': analysis.score ?? 0 } as CSSProperties}
           >
-            <span>{analysis.score}</span>
+            <span>{analysis.score ?? '—'}</span>
           </div>
           <div>
             <p className="eyebrow">
