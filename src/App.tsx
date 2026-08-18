@@ -382,6 +382,28 @@ function HomeView({ onStart }: { onStart: () => void }) {
         </div>
       </div>
 
+      <aside className="home-notice">
+        <h2>
+          <IdCard size={20} aria-hidden="true" />
+          Check the agent's number before you pay
+        </h2>
+        <p>
+          CEA advises searching its Public Register with the phone number the agent
+          contacted you from, or the one shown in the listing. If it does not match a
+          registered agent, stop there. This check works before any contract exists,
+          which is when most rental scams take the money.
+        </p>
+        <a
+          className="notice-link"
+          href="https://eservices.cea.gov.sg/aceas/public-register/sales/1"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open the CEA Public Register
+          <ExternalLink size={16} aria-hidden="true" />
+        </a>
+      </aside>
+
       <div className="home-grid" aria-label="Service summary">
         <article>
           <CheckCircle2 size={22} aria-hidden="true" />
