@@ -428,10 +428,22 @@ textarea:focus {
     conic-gradient(#0f6f63 calc(var(--score) * 1%), #dce4e6 0);
 }
 
+/* No analysis ran, so the ring must not read as a low score. It shows an empty
+   track and a dash rather than a filled arc at zero. */
+.score-ring[data-state='unavailable'] {
+  background:
+    radial-gradient(circle at center, #ffffff 0 58%, transparent 59%),
+    conic-gradient(#dce4e6 0 100%);
+}
+
 .score-ring span {
   color: #102229;
   font-size: 1.7rem;
   font-weight: 900;
+}
+
+.score-ring[data-state='unavailable'] span {
+  color: #6b7b80;
 }
 
 .status-message {
