@@ -6,11 +6,14 @@ import {
   Building2,
   CheckCircle2,
   ExternalLink,
+  FileText,
   IdCard,
   Home,
   Loader2,
   ScanSearch,
   ShieldAlert,
+  Upload,
+  X,
 } from 'lucide-react';
 
 type PropertyType = 'hdb' | 'private';
@@ -46,6 +49,7 @@ type RiskRule = {
 };
 
 const API_PATH = '/api/analyze-contract';
+const API_TOKEN = import.meta.env.VITE_API_TOKEN as string | undefined;
 
 const sampleContract = `Tenant shall pay the viewing fee before any house viewing.
 Security deposit is non-refundable under all circumstances.
@@ -187,10 +191,13 @@ function wait(milliseconds: number) {
   });
 }
 
+class AuthError extends Error {}
+
 function App() {
   const [section, setSection] = useState<AppSection>('home');
   const [propertyType, setPropertyType] = useState<PropertyType>('hdb');
   const [contractText, setContractText] = useState(sampleContract);
+  const [contractFile, setContractFile] = useState<File | null>(null);
   const [viewState, setViewState] = useState<ViewState>('input');
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
@@ -201,8 +208,8 @@ function App() {
   );
 
   async function analyzeContract() {
-    if (!contractText.trim()) {
-      setStatusMessage('Paste contract text before scanning.');
+    if (!contractFile && !contractText.trim()) {
+      setStatusMessage('Upload a contract file or paste contract text before scanning.');
       return;
     }
 
@@ -210,33 +217,51 @@ function App() {
     setViewState('loading');
     setStatusMessage('');
 
+    const formData = new FormData();
+    formData.append('propertyType', propertyType);
+    if (contractFile) {
+      formData.append('file', contractFile);
+    } else {
+      formData.append('contractText', contractText);
+    }
+
     try {
       const [response] = await Promise.all([
         fetch(API_PATH, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            propertyType,
-            contractText,
-          }),
+          headers: API_TOKEN ? { Authorization: `Bearer ${API_TOKEN}` } : undefined,
+          body: formData,
         }),
         wait(900),
       ]);
 
+      if (response.status === 401) {
+        throw new AuthError();
+      }
       if (!response.ok) {
         throw new Error(`API returned ${response.status}`);
       }
 
       const data = await response.json();
       setAnalysis(normalizeAnalysis(data));
-    } catch {
+    } catch (err) {
       await wait(500);
+      if (err instanceof AuthError) {
+        setStatusMessage('Backend rejected the request (invalid API token). Check VITE_API_TOKEN.');
+        setViewState('input');
+        return;
+      }
+      if (contractFile) {
+        // The offline regex fallback only works on pasted text — an uploaded
+        // file has nothing client-side to scan, so surface a plain error.
+        setStatusMessage('Backend unavailable. Uploaded files cannot be scanned offline — try again later.');
+        setViewState('input');
+        return;
+      }
       setAnalysis(createDemoAnalysis(propertyType, contractText));
       setStatusMessage('Backend unavailable. Demo analysis is displayed.');
     } finally {
-      setViewState('result');
+      setViewState((current: ViewState) => (current === 'loading' ? 'result' : current));
     }
   }
 
@@ -299,10 +324,12 @@ function App() {
         {section === 'contract' && viewState === 'input' ? (
           <InputView
             contractText={contractText}
+            contractFile={contractFile}
             propertyType={propertyType}
             statusMessage={statusMessage}
             onAnalyze={analyzeContract}
             onContractTextChange={setContractText}
+            onContractFileChange={setContractFile}
             onPropertyTypeChange={setPropertyType}
           />
         ) : null}
@@ -365,19 +392,25 @@ function HomeView({ onStart }: { onStart: () => void }) {
   );
 }
 
+const ACCEPTED_FILE_TYPES = '.pdf,.jpg,.jpeg,.png';
+
 function InputView({
   contractText,
+  contractFile,
   propertyType,
   statusMessage,
   onAnalyze,
   onContractTextChange,
+  onContractFileChange,
   onPropertyTypeChange,
 }: {
   contractText: string;
+  contractFile: File | null;
   propertyType: PropertyType;
   statusMessage: string;
   onAnalyze: () => void;
   onContractTextChange: (value: string) => void;
+  onContractFileChange: (value: File | null) => void;
   onPropertyTypeChange: (value: PropertyType) => void;
 }) {
   return (
@@ -385,9 +418,9 @@ function InputView({
       <header className="screen-header">
         <div>
           <p className="eyebrow">Singapore rental MVP</p>
-          <h1>Paste a rental contract</h1>
+          <h1>Upload or paste a rental contract</h1>
           <p className="lead">
-            Choose HDB or Private, paste the contract text, then request AI analysis.
+            Choose HDB or Private, then upload a contract file (PDF or photo) or paste the text.
           </p>
         </div>
       </header>
@@ -411,12 +444,42 @@ function InputView({
         </button>
       </div>
 
+      <div className="file-upload">
+        {contractFile ? (
+          <div className="file-selected">
+            <FileText size={18} aria-hidden="true" />
+            <span>{contractFile.name}</span>
+            <button
+              type="button"
+              className="file-clear"
+              onClick={() => onContractFileChange(null)}
+              aria-label="Remove uploaded file"
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
+        ) : (
+          <label className="file-drop">
+            <Upload size={18} aria-hidden="true" />
+            <span>Upload contract file (PDF, JPG, PNG)</span>
+            <input
+              type="file"
+              accept={ACCEPTED_FILE_TYPES}
+              onChange={(event) => onContractFileChange(event.target.files?.[0] ?? null)}
+            />
+          </label>
+        )}
+      </div>
+
+      <p className="or-divider">or paste the contract text below</p>
+
       <textarea
         value={contractText}
         onChange={(event) => onContractTextChange(event.target.value)}
         aria-label="Contract text"
         placeholder="Paste tenancy agreement text here..."
         spellCheck={false}
+        disabled={Boolean(contractFile)}
       />
 
       {statusMessage ? <p className="form-error">{statusMessage}</p> : null}
