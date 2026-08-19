@@ -18,7 +18,10 @@ cp .env.example .env      # OPENAI_API_KEY, GOOGLE_CLIENT_ID 입력
 docker compose up --build
 ```
 
-→ http://localhost:5173
+→ **http://127.0.0.1:5173**
+
+`localhost` 로 열면 로그인이 `origin_mismatch` 로 막힙니다. 같은 곳을 가리키지만 Google 은
+둘을 다른 출처로 문자열 비교하고, OAuth 클라이언트에 등록된 쪽이 `127.0.0.1` 입니다.
 
 프론트만 따로 띄우려면 `npm install && npm run dev`. 이때 API 프록시 대상은
 `.env.local` 의 `API_PROXY_TARGET` 으로 바꿀 수 있고, 기본값은 `http://127.0.0.1:8080` 입니다.
