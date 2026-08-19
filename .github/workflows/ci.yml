@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [integration, main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          # Matches the Dockerfile's build stage.
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: ESLint
+        run: npm run lint
+
+      # `npm run build` is `tsc -b && vite build`, so this is the type check as
+      # well as the bundle. Type errors here are the ones that would otherwise
+      # only show up when the Docker image is built.
+      - name: Build
+        run: npm run build
+
+      # There is no test script on this branch yet. The Google sign-in work adds
+      # Vitest along with tests for the auth hook and the login gate; add a
+      # `npm test` step here in the pull request that brings them in, rather than
+      # leaving a step that passes because it has nothing to run.
