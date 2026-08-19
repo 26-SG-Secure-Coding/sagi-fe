@@ -33,7 +33,8 @@ jobs:
       - name: Build
         run: npm run build
 
-      # There is no test script on this branch yet. The Google sign-in work adds
-      # Vitest along with tests for the auth hook and the login gate; add a
-      # `npm test` step here in the pull request that brings them in, rather than
-      # leaving a step that passes because it has nothing to run.
+      # Vitest arrived with the Google sign-in work: unit tests for the ID token
+      # decoder and the auth hook, and integration tests for the login gate, the
+      # bearer header on real requests, and the 401 sign-out path.
+      - name: Tests
+        run: npx vitest run

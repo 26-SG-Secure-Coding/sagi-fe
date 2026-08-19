@@ -14,7 +14,7 @@ React + Vite, 배포는 nginx 정적 서빙 + `/api` 프록시.
 git clone -b integration https://github.com/26-SG-Secure-Coding/sagi-be.git
 git clone -b integration https://github.com/26-SG-Secure-Coding/sagi-fe.git
 cd sagi-be
-cp .env.example .env      # OPENAI_API_KEY, API_TOKEN 입력
+cp .env.example .env      # OPENAI_API_KEY, GOOGLE_CLIENT_ID 입력
 docker compose up --build
 ```
 
@@ -23,14 +23,20 @@ docker compose up --build
 프론트만 따로 띄우려면 `npm install && npm run dev`. 이때 API 프록시 대상은
 `.env.local` 의 `API_PROXY_TARGET` 으로 바꿀 수 있고, 기본값은 `http://127.0.0.1:8080` 입니다.
 
-`VITE_API_TOKEN` 은 백엔드의 `API_TOKEN` 과 같아야 합니다. docker-compose 가 빌드 인자로
-자동 전달하므로 compose 로 띄울 때는 따로 설정할 필요가 없습니다.
+로그인은 Google 계정으로 합니다. 브라우저에서 받은 ID 토큰을 요청마다 백엔드가 검증하며,
+서버에 세션이나 사용자 테이블은 없습니다. 401 이 오면 로그아웃 처리되어 로그인 화면으로
+돌아갑니다.
+
+`VITE_GOOGLE_CLIENT_ID` 는 백엔드가 검증하는 것과 **같은 클라이언트 ID** 여야 합니다.
+docker-compose 가 `sagi-be/.env` 의 `GOOGLE_CLIENT_ID` 를 빌드 인자로 전달하므로,
+compose 로 띄우면 한 곳만 채워도 양쪽이 맞습니다.
 
 ## 화면 구성
 
 - **홈** — 서비스 설명과, 송금 전 CEA 공개 등록부에서 중개인 전화번호를 확인하라는 안내.
   계약서가 생기기 전 단계를 다루는 부분이라 스캔 버튼 바로 아래에 뒀습니다.
 - **계약서 스캔** — HDB/Private 선택, 텍스트 붙여넣기 또는 파일 업로드, 결과 표시.
+- **로그인** — Google 로그인을 통과해야 다른 화면이 렌더됩니다.
 - **Agent lookup / Scam checklist** — 이번 범위 밖. CEA 링크로 갈음했습니다.
 
 ## 알아둘 점
