@@ -4,10 +4,10 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-# .env/.env.* are excluded from the build context (.dockerignore), so VITE_API_TOKEN has
-# to come in as a build arg instead — pass it via docker-compose's `build.args`.
-ARG VITE_API_TOKEN
-ENV VITE_API_TOKEN=$VITE_API_TOKEN
+# .env/.env.* are excluded from the build context (.dockerignore), so VITE_GOOGLE_CLIENT_ID
+# has to come in as a build arg instead — pass it via docker-compose's `build.args`.
+ARG VITE_GOOGLE_CLIENT_ID
+ENV VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 RUN npm run build
 
 # ---- run ----

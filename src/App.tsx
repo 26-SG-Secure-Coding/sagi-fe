@@ -10,11 +10,15 @@ import {
   IdCard,
   Home,
   Loader2,
+  LogOut,
   ScanSearch,
   ShieldAlert,
   Upload,
+  UserRound,
   X,
 } from 'lucide-react';
+import { useGoogleAuth } from './auth/useGoogleAuth';
+import { LoginView } from './components/LoginView';
 
 type PropertyType = 'hdb' | 'private';
 type Severity = 'high' | 'medium' | 'low';
@@ -51,7 +55,6 @@ type RiskRule = {
 };
 
 const API_PATH = '/api/analyze-contract';
-const API_TOKEN = import.meta.env.VITE_API_TOKEN as string | undefined;
 
 const sampleContract = `Tenant shall pay the viewing fee before any house viewing.
 Security deposit is non-refundable under all circumstances.
@@ -199,6 +202,7 @@ function wait(milliseconds: number) {
 class AuthError extends Error {}
 
 function App() {
+  const auth = useGoogleAuth();
   const [section, setSection] = useState<AppSection>('home');
   const [propertyType, setPropertyType] = useState<PropertyType>('hdb');
   const [contractText, setContractText] = useState(sampleContract);
@@ -206,6 +210,7 @@ function App() {
   const [viewState, setViewState] = useState<ViewState>('input');
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
+  const [authMessage, setAuthMessage] = useState('');
 
   const severityCounts = (analysis?.findings ?? []).reduce(
     (acc, item) => ({ ...acc, [item.severity]: acc[item.severity] + 1 }),
@@ -213,6 +218,8 @@ function App() {
   );
 
   async function analyzeContract() {
+    if (auth.status !== 'signed-in') return;
+
     if (!contractFile && !contractText.trim()) {
       setStatusMessage('Upload a contract file or paste contract text before scanning.');
       return;
@@ -234,7 +241,7 @@ function App() {
       const [response] = await Promise.all([
         fetch(API_PATH, {
           method: 'POST',
-          headers: API_TOKEN ? { Authorization: `Bearer ${API_TOKEN}` } : undefined,
+          headers: { Authorization: `Bearer ${auth.idToken}` },
           body: formData,
         }),
         wait(900),
@@ -258,8 +265,11 @@ function App() {
     } catch (err) {
       await wait(500);
       if (err instanceof AuthError) {
-        setStatusMessage('Backend rejected the request (invalid API token). Check VITE_API_TOKEN.');
-        setViewState('input');
+        // The Google ID token expires ~1 hour after sign-in, or the backend
+        // may reject it for other reasons — either way, re-authentication is
+        // the only way forward, so drop back to the login screen.
+        setAuthMessage('Your session expired. Please sign in again.');
+        auth.signOut();
         return;
       }
       if (contractFile) {
@@ -280,6 +290,10 @@ function App() {
     setSection('contract');
     setViewState('input');
     setStatusMessage('');
+  }
+
+  if (auth.status === 'signed-out') {
+    return <LoginView message={authMessage} onCredential={auth.handleCredentialResponse} />;
   }
 
   return (
@@ -317,6 +331,21 @@ function App() {
             <span>soon</span>
           </button>
         </nav>
+
+        <div className="user-chip">
+          {auth.user.picture ? (
+            <img src={auth.user.picture} alt="" referrerPolicy="no-referrer" />
+          ) : (
+            <UserRound size={20} aria-hidden="true" />
+          )}
+          <div>
+            <p>{auth.user.name || auth.user.email}</p>
+            <span>{auth.user.email}</span>
+          </div>
+          <button type="button" onClick={auth.signOut} aria-label="Sign out">
+            <LogOut size={16} aria-hidden="true" />
+          </button>
+        </div>
 
         <a
           className="source-link"
