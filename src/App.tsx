@@ -416,9 +416,9 @@ function HomeView({ onStart }: { onStart: () => void }) {
           <p>Results focus on the exact contract sentence, why it is risky, and what to ask.</p>
         </article>
         <article>
-          <IdCard size={22} aria-hidden="true" />
-          <h2>Agent lookup next</h2>
-          <p>The next feature can verify property agents before money is transferred.</p>
+          <ShieldAlert size={22} aria-hidden="true" />
+          <h2>Injection-resistant scoring</h2>
+          <p>The score is computed here from the findings, so a contract cannot instruct its way to a clean result.</p>
         </article>
       </div>
     </section>
