@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [integration, main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          # Matches the Dockerfile's build stage.
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: ESLint
+        run: npm run lint
+
+      # `npm run build` is `tsc -b && vite build`, so this is the type check as
+      # well as the bundle. Type errors here are the ones that would otherwise
+      # only show up when the Docker image is built.
+      - name: Build
+        run: npm run build
+
+      # Vitest arrived with the Google sign-in work: unit tests for the ID token
+      # decoder and the auth hook, and integration tests for the login gate, the
+      # bearer header on real requests, and the 401 sign-out path.
+      - name: Tests
+        run: npx vitest run

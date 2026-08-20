@@ -1,35 +1,66 @@
-# 유저 스토리: 싱가포르 임대차 계약 – 한국인 유학생
+# RentGuard SG — 프론트엔드
 
-## 페르소나
+싱가포르에 오는 유학생이 임대차계약서를 서명·송금 전에 검토받는 웹 앱입니다.
+React + Vite, 배포는 nginx 정적 서빙 + `/api` 프록시.
 
-| 항목 | 내용 |
+브랜치는 **`integration`** 을 씁니다. `develop` 은 통합 전 상태로 남아 있습니다.
+
+## 실행
+
+백엔드([sagi-be](https://github.com/26-SG-Secure-Coding/sagi-be))와 **형제 폴더로** 클론해야
+합니다 — docker-compose 가 `../sagi-fe` 를 참조합니다.
+
+```bash
+git clone -b integration https://github.com/26-SG-Secure-Coding/sagi-be.git
+git clone -b integration https://github.com/26-SG-Secure-Coding/sagi-fe.git
+cd sagi-be
+cp .env.example .env      # OPENAI_API_KEY, GOOGLE_CLIENT_ID 입력
+docker compose up --build
+```
+
+→ **http://127.0.0.1:5173**
+
+`localhost` 로 열면 로그인이 `origin_mismatch` 로 막힙니다. 같은 곳을 가리키지만 Google 은
+둘을 다른 출처로 문자열 비교하고, OAuth 클라이언트에 등록된 쪽이 `127.0.0.1` 입니다.
+
+프론트만 따로 띄우려면 `npm install && npm run dev`. 이때 API 프록시 대상은
+`.env.local` 의 `API_PROXY_TARGET` 으로 바꿀 수 있고, 기본값은 `http://127.0.0.1:8080` 입니다.
+
+로그인은 Google 계정으로 합니다. 브라우저에서 받은 ID 토큰을 요청마다 백엔드가 검증하며,
+서버에 세션이나 사용자 테이블은 없습니다. 401 이 오면 로그아웃 처리되어 로그인 화면으로
+돌아갑니다.
+
+`VITE_GOOGLE_CLIENT_ID` 는 백엔드가 검증하는 것과 **같은 클라이언트 ID** 여야 합니다.
+docker-compose 가 `sagi-be/.env` 의 `GOOGLE_CLIENT_ID` 를 빌드 인자로 전달하므로,
+compose 로 띄우면 한 곳만 채워도 양쪽이 맞습니다.
+
+## 화면 구성
+
+- **홈** — 서비스 설명과, 송금 전 CEA 공개 등록부에서 중개인 전화번호를 확인하라는 안내.
+  계약서가 생기기 전 단계를 다루는 부분이라 스캔 버튼 바로 아래에 뒀습니다.
+- **계약서 스캔** — HDB/Private 선택, 텍스트 붙여넣기 또는 파일 업로드, 결과 표시.
+- **로그인** — Google 로그인을 통과해야 다른 화면이 렌더됩니다.
+- **Agent lookup / Scam checklist** — 이번 범위 밖. CEA 링크로 갈음했습니다.
+
+## 알아둘 점
+
+**점수가 없을 수 있습니다.** 백엔드가 AI 분석에 실패하면 `score: null` 과
+`analysisFailed: true` 를 보냅니다. 이때 점수 자리에 숫자 대신 `—` 를 표시합니다.
+분석하지 않은 계약서에 안심되는 숫자를 붙이는 것이 아무것도 안 보여주는 것보다
+나쁘기 때문입니다.
+
+**백엔드가 죽으면 클라이언트 정규식으로 데모 결과를 보여줍니다.** `source: 'demo'` 로
+구분되고 안내 문구가 함께 뜹니다. 진짜 분석이 아니라는 점이 화면에 드러나야 합니다.
+
+## 문서
+
+프로젝트 문서는 백엔드 레포에 모여 있습니다.
+
+| 문서 | 내용 |
 |---|---|
-| 이름 | 김지우 (가상) |
-| 상황 | 싱가포르 소재 대학 입학 예정, 첫 해외 자취 |
-| 배경 | 싱가포르 임대차법(Tenancy Law), Stamp Duty, TA(Tenancy Agreement) 조항에 대한 사전 지식 없음 |
-| 언어 | 영어 계약서 독해는 가능하나 법률 용어에 익숙하지 않음 |
-| 목표 | 안전하게 방을 구하고, 불리한 조항에 서명하지 않기 |
-
----
-
-## 유저 스토리
-
-> **As a** 싱가포르로 유학 온 한국인 학생으로서,
-> **I want to** 임대차 계약서의 조항을 이해하고 계약 전 위험 요소를 미리 확인하고 싶다,
-> **So that** 잘 모르는 법률/관행 때문에 보증금을 잃거나 불리한 조건에 묶이지 않을 수 있다.
-
----
-
-## 겪는 어려움 (Pain Points)
-
-| 단계 | 어려움 | 왜 문제인가 |
-|---|---|---|
-| 계약 전 정보 탐색 | Singapore Tenancy Agreement(TA)의 표준 구조를 모름 | 어떤 조항이 "정상"이고 어떤 게 "이례적"인지 판단 불가 |
-| Stamp Duty | 임대차 계약에도 인지세(Stamp Duty)가 있다는 사실 자체를 모름 | 미납 시 법적 효력 문제 발생 가능, 세금 계산법 낯섦 |
-| Security Deposit | 통상 1개월(1년 계약)/2개월(2년 계약) 보증금 관행을 모름 | 집주인이 과도한 금액을 요구해도 이상함을 못 느낌 |
-| Diplomatic Clause | 조기 퇴거 시 필요한 "외교 조항" 존재를 모름 | 유학생 신분(비자 만료, 조기 귀국 등) 리스크 대비 불가 |
-| Minor's Clause / Guarantor | 미성년자·유학생 신분에서 보증인(Guarantor)이 필요할 수 있음을 모름 | 계약 자체가 무효화되거나 부모 서명이 뒤늦게 필요해짐 |
-| Maintenance 책임 구분 | 에어컨 서비스, 소소한 수리비를 세입자가 부담하는 관행(주로 S$150~200 이하 건)을 모름 | 나중에 예상 밖의 비용 청구를 받고 분쟁 발생 |
-| 부동산 중개인(Agent) 신뢰 | 에이전트가 세입자 편인지 집주인 편인지 구조를 모름 (Co-broking 등) | 중개 수수료 관행, 이해 상충 가능성을 인지 못함 |
-| 계약 해지/분쟁 절차 | 문제가 생겼을 때 어디에 문의해야 하는지 모름 (CEA, Small Claims Tribunal 등) | 분쟁 발생 시 대응 방법을 몰라 손해를 감수하게 됨 |
-| 언어/문화 장벽 | "Letter of Intent(LOI)"에 서명하면 이미 구속력이 생긴다는 사실을 간과 | 계약 의사가 없어도 예치금을 몰수당할 수 있음 |
+| [BUSINESS_MODEL.md](https://github.com/26-SG-Secure-Coding/sagi-be/blob/integration/docs/BUSINESS_MODEL.md) | 비즈니스 모델 제안 (출처 있는 통계 기반) |
+| [API_SPEC.md](https://github.com/26-SG-Secure-Coding/sagi-be/blob/integration/docs/API_SPEC.md) | 요청·응답 형식, 에러 케이스 |
+| [AI_ANALYSIS_SPEC.md](https://github.com/26-SG-Secure-Coding/sagi-be/blob/integration/docs/AI_ANALYSIS_SPEC.md) | 프롬프트 설계, 점수 계산, 인젝션 방어 |
+| [USER_STORIES.md](https://github.com/26-SG-Secure-Coding/sagi-be/blob/integration/docs/USER_STORIES.md) | 사용자 스토리 |
+| [DEMO_SCRIPT.md](https://github.com/26-SG-Secure-Coding/sagi-be/blob/integration/docs/DEMO_SCRIPT.md) | 시연 순서 |
+| [docs/USER_STORY_KR.md](docs/USER_STORY_KR.md) | 한국인 유학생 페르소나와 겪는 어려움 |

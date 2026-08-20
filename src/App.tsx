@@ -6,12 +6,19 @@ import {
   Building2,
   CheckCircle2,
   ExternalLink,
+  FileText,
   IdCard,
   Home,
   Loader2,
+  LogOut,
   ScanSearch,
   ShieldAlert,
+  Upload,
+  UserRound,
+  X,
 } from 'lucide-react';
+import { useGoogleAuth } from './auth/useGoogleAuth';
+import { LoginView } from './components/LoginView';
 
 type PropertyType = 'hdb' | 'private';
 type Severity = 'high' | 'medium' | 'low';
@@ -29,10 +36,12 @@ type Finding = {
 };
 
 type AnalysisResult = {
-  score: number;
+  // null when the backend answered but the AI analysis did not run. A rental-scam
+  // checker must not show a number it did not actually arrive at.
+  score: number | null;
   summary: string;
   findings: Finding[];
-  source: 'backend' | 'demo';
+  source: 'backend' | 'demo' | 'unavailable';
 };
 
 type RiskRule = {
@@ -135,12 +144,15 @@ function createDemoAnalysis(propertyType: PropertyType, contractText: string): A
 }
 
 function normalizeAnalysis(data: unknown): AnalysisResult {
-  const maybeResult = data as Partial<AnalysisResult>;
+  const maybeResult = data as Partial<AnalysisResult> & { analysisFailed?: boolean };
+  // A missing score used to become 50, which reads as a verdict the backend never
+  // reached. It stays null instead, and the result is labelled as having none.
+  const failed = maybeResult.analysisFailed === true || maybeResult.score == null;
 
   return {
-    score: Number(maybeResult.score ?? 50),
+    score: failed ? null : Number(maybeResult.score),
     summary: String(maybeResult.summary ?? 'AI analysis completed.'),
-    source: 'backend',
+    source: failed ? 'unavailable' : 'backend',
     findings: Array.isArray(maybeResult.findings)
       ? maybeResult.findings.map((item, index) => {
           const finding = item as Partial<Finding> & {
@@ -187,13 +199,18 @@ function wait(milliseconds: number) {
   });
 }
 
+class AuthError extends Error {}
+
 function App() {
+  const auth = useGoogleAuth();
   const [section, setSection] = useState<AppSection>('home');
   const [propertyType, setPropertyType] = useState<PropertyType>('hdb');
   const [contractText, setContractText] = useState(sampleContract);
+  const [contractFile, setContractFile] = useState<File | null>(null);
   const [viewState, setViewState] = useState<ViewState>('input');
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
+  const [authMessage, setAuthMessage] = useState('');
 
   const severityCounts = (analysis?.findings ?? []).reduce(
     (acc, item) => ({ ...acc, [item.severity]: acc[item.severity] + 1 }),
@@ -201,8 +218,10 @@ function App() {
   );
 
   async function analyzeContract() {
-    if (!contractText.trim()) {
-      setStatusMessage('Paste contract text before scanning.');
+    if (auth.status !== 'signed-in') return;
+
+    if (!contractFile && !contractText.trim()) {
+      setStatusMessage('Upload a contract file or paste contract text before scanning.');
       return;
     }
 
@@ -210,33 +229,60 @@ function App() {
     setViewState('loading');
     setStatusMessage('');
 
+    const formData = new FormData();
+    formData.append('propertyType', propertyType);
+    if (contractFile) {
+      formData.append('file', contractFile);
+    } else {
+      formData.append('contractText', contractText);
+    }
+
     try {
       const [response] = await Promise.all([
         fetch(API_PATH, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            propertyType,
-            contractText,
-          }),
+          headers: { Authorization: `Bearer ${auth.idToken}` },
+          body: formData,
         }),
         wait(900),
       ]);
 
+      if (response.status === 401) {
+        throw new AuthError();
+      }
       if (!response.ok) {
         throw new Error(`API returned ${response.status}`);
       }
 
       const data = await response.json();
-      setAnalysis(normalizeAnalysis(data));
-    } catch {
+      const normalized = normalizeAnalysis(data);
+      setAnalysis(normalized);
+      if (normalized.source === 'unavailable') {
+        // The server is reachable — only the AI call failed, so "backend
+        // unavailable" would be the wrong thing to tell the user.
+        setStatusMessage('AI analysis did not run, so this contract has not been reviewed. Try again shortly.');
+      }
+    } catch (err) {
       await wait(500);
+      if (err instanceof AuthError) {
+        // The Google ID token expires ~1 hour after sign-in, or the backend
+        // may reject it for other reasons — either way, re-authentication is
+        // the only way forward, so drop back to the login screen.
+        setAuthMessage('Your session expired. Please sign in again.');
+        auth.signOut();
+        return;
+      }
+      if (contractFile) {
+        // The offline regex fallback only works on pasted text — an uploaded
+        // file has nothing client-side to scan, so surface a plain error.
+        setStatusMessage('Backend unavailable. Uploaded files cannot be scanned offline — try again later.');
+        setViewState('input');
+        return;
+      }
       setAnalysis(createDemoAnalysis(propertyType, contractText));
       setStatusMessage('Backend unavailable. Demo analysis is displayed.');
     } finally {
-      setViewState('result');
+      setViewState((current: ViewState) => (current === 'loading' ? 'result' : current));
     }
   }
 
@@ -244,6 +290,10 @@ function App() {
     setSection('contract');
     setViewState('input');
     setStatusMessage('');
+  }
+
+  if (auth.status === 'signed-out') {
+    return <LoginView message={authMessage} onCredential={auth.handleCredentialResponse} />;
   }
 
   return (
@@ -282,6 +332,21 @@ function App() {
           </button>
         </nav>
 
+        <div className="user-chip">
+          {auth.user.picture ? (
+            <img src={auth.user.picture} alt="" referrerPolicy="no-referrer" />
+          ) : (
+            <UserRound size={20} aria-hidden="true" />
+          )}
+          <div>
+            <p>{auth.user.name || auth.user.email}</p>
+            <span>{auth.user.email}</span>
+          </div>
+          <button type="button" onClick={auth.signOut} aria-label="Sign out">
+            <LogOut size={16} aria-hidden="true" />
+          </button>
+        </div>
+
         <a
           className="source-link"
           href="https://www.cea.gov.sg/real-estate-professionals/agreements-and-checklists/"
@@ -299,10 +364,12 @@ function App() {
         {section === 'contract' && viewState === 'input' ? (
           <InputView
             contractText={contractText}
+            contractFile={contractFile}
             propertyType={propertyType}
             statusMessage={statusMessage}
             onAnalyze={analyzeContract}
             onContractTextChange={setContractText}
+            onContractFileChange={setContractFile}
             onPropertyTypeChange={setPropertyType}
           />
         ) : null}
@@ -344,6 +411,28 @@ function HomeView({ onStart }: { onStart: () => void }) {
         </div>
       </div>
 
+      <aside className="home-notice">
+        <h2>
+          <IdCard size={20} aria-hidden="true" />
+          Check the agent's number before you pay
+        </h2>
+        <p>
+          CEA advises searching its Public Register with the phone number the agent
+          contacted you from, or the one shown in the listing. If it does not match a
+          registered agent, stop there. This check works before any contract exists,
+          which is when most rental scams take the money.
+        </p>
+        <a
+          className="notice-link"
+          href="https://eservices.cea.gov.sg/aceas/public-register/sales/1"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open the CEA Public Register
+          <ExternalLink size={16} aria-hidden="true" />
+        </a>
+      </aside>
+
       <div className="home-grid" aria-label="Service summary">
         <article>
           <CheckCircle2 size={22} aria-hidden="true" />
@@ -356,28 +445,34 @@ function HomeView({ onStart }: { onStart: () => void }) {
           <p>Results focus on the exact contract sentence, why it is risky, and what to ask.</p>
         </article>
         <article>
-          <IdCard size={22} aria-hidden="true" />
-          <h2>Agent lookup next</h2>
-          <p>The next feature can verify property agents before money is transferred.</p>
+          <ShieldAlert size={22} aria-hidden="true" />
+          <h2>Injection-resistant scoring</h2>
+          <p>The score is computed here from the findings, so a contract cannot instruct its way to a clean result.</p>
         </article>
       </div>
     </section>
   );
 }
 
+const ACCEPTED_FILE_TYPES = '.pdf,.jpg,.jpeg,.png';
+
 function InputView({
   contractText,
+  contractFile,
   propertyType,
   statusMessage,
   onAnalyze,
   onContractTextChange,
+  onContractFileChange,
   onPropertyTypeChange,
 }: {
   contractText: string;
+  contractFile: File | null;
   propertyType: PropertyType;
   statusMessage: string;
   onAnalyze: () => void;
   onContractTextChange: (value: string) => void;
+  onContractFileChange: (value: File | null) => void;
   onPropertyTypeChange: (value: PropertyType) => void;
 }) {
   return (
@@ -385,9 +480,9 @@ function InputView({
       <header className="screen-header">
         <div>
           <p className="eyebrow">Singapore rental MVP</p>
-          <h1>Paste a rental contract</h1>
+          <h1>Upload or paste a rental contract</h1>
           <p className="lead">
-            Choose HDB or Private, paste the contract text, then request AI analysis.
+            Choose HDB or Private, then upload a contract file (PDF or photo) or paste the text.
           </p>
         </div>
       </header>
@@ -411,12 +506,42 @@ function InputView({
         </button>
       </div>
 
+      <div className="file-upload">
+        {contractFile ? (
+          <div className="file-selected">
+            <FileText size={18} aria-hidden="true" />
+            <span>{contractFile.name}</span>
+            <button
+              type="button"
+              className="file-clear"
+              onClick={() => onContractFileChange(null)}
+              aria-label="Remove uploaded file"
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
+        ) : (
+          <label className="file-drop">
+            <Upload size={18} aria-hidden="true" />
+            <span>Upload contract file (PDF, JPG, PNG)</span>
+            <input
+              type="file"
+              accept={ACCEPTED_FILE_TYPES}
+              onChange={(event) => onContractFileChange(event.target.files?.[0] ?? null)}
+            />
+          </label>
+        )}
+      </div>
+
+      <p className="or-divider">or paste the contract text below</p>
+
       <textarea
         value={contractText}
         onChange={(event) => onContractTextChange(event.target.value)}
         aria-label="Contract text"
         placeholder="Paste tenancy agreement text here..."
         spellCheck={false}
+        disabled={Boolean(contractFile)}
       />
 
       {statusMessage ? <p className="form-error">{statusMessage}</p> : null}
@@ -472,9 +597,10 @@ function ResultView({
         <div className="score-row">
           <div
             className="score-ring"
-            style={{ '--score': analysis.score } as CSSProperties}
+            data-state={analysis.score === null ? 'unavailable' : 'scored'}
+            style={{ '--score': analysis.score ?? 0 } as CSSProperties}
           >
-            <span>{analysis.score}</span>
+            <span>{analysis.score ?? '—'}</span>
           </div>
           <div>
             <p className="eyebrow">
