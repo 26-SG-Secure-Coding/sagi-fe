@@ -63,3 +63,4 @@ compose 로 띄우면 한 곳만 채워도 양쪽이 맞습니다.
 | [AI_ANALYSIS_SPEC.md](https://github.com/26-SG-Secure-Coding/sagi-be/blob/integration/docs/AI_ANALYSIS_SPEC.md) | 프롬프트 설계, 점수 계산, 인젝션 방어 |
 | [USER_STORIES.md](https://github.com/26-SG-Secure-Coding/sagi-be/blob/integration/docs/USER_STORIES.md) | 사용자 스토리 |
 | [DEMO_SCRIPT.md](https://github.com/26-SG-Secure-Coding/sagi-be/blob/integration/docs/DEMO_SCRIPT.md) | 시연 순서 |
+| [docs/USER_STORY_KR.md](docs/USER_STORY_KR.md) | 한국인 유학생 페르소나와 겪는 어려움 |
